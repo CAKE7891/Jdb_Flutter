@@ -1,4 +1,5 @@
 import 'dart:io' show Platform;
+
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:jade/core/storage/storage_keys.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -74,11 +75,7 @@ final class DeviceInfoPlusAndroidSource implements AndroidDeviceSnapshotSource {
 
   @override
   Future<AndroidDeviceSnapshot> read() async {
-    if (Platform.isIOS) { 
-      final info = await _plugin.iosInfo; 
-      return AndroidDeviceSnapshot(id: info.identifierForVendor ?? 'ios-unknown', manufacturer: 'Apple', model: info.utsname.machine, board: 'iOS', systemVersion: info.systemVersion); 
-    }
-        final info = await _plugin.androidInfo;
+    final info = await _plugin.androidInfo;
     return AndroidDeviceSnapshot(
       id: info.id,
       manufacturer: info.manufacturer,
@@ -87,6 +84,49 @@ final class DeviceInfoPlusAndroidSource implements AndroidDeviceSnapshotSource {
       systemVersion: info.version.release,
     );
   }
+}
+
+/// iOS 上的设备信息读取。
+///
+/// 官方客户端只有 Android 版，登录接口的 `device_*` 字段需要由客户端自己拼；
+/// 在 iOS 上读 `androidInfo` 会直接抛错（且发生在发请求之前），因此这里用
+/// `iosInfo` 组装等价快照。`platform` 仍沿用既有契约里的 `android` 值。
+final class DeviceInfoPlusIosSource implements AndroidDeviceSnapshotSource {
+  DeviceInfoPlusIosSource({DeviceInfoPlugin? plugin})
+    : _plugin = plugin ?? DeviceInfoPlugin();
+
+  final DeviceInfoPlugin _plugin;
+
+  @override
+  Future<AndroidDeviceSnapshot> read() async {
+    final info = await _plugin.iosInfo;
+    final machine = info.utsname.machine.trim();
+    final modelName = info.model.trim();
+    return AndroidDeviceSnapshot(
+      id: (info.identifierForVendor ?? '').trim(),
+      manufacturer: 'Apple',
+      model: machine.isEmpty ? 'iPhone' : machine,
+      board: modelName.isEmpty ? 'iPhone' : modelName,
+      systemVersion: info.systemVersion.trim().isEmpty
+          ? 'iOS'
+          : info.systemVersion.trim(),
+    );
+  }
+}
+
+/// 任何平台信息读取失败时的兜底快照：宁可送一份粗略设备信息，也不能让
+/// 登录请求因为取设备信息失败而彻底发不出去。
+final class FallbackDeviceSnapshotSource implements AndroidDeviceSnapshotSource {
+  const FallbackDeviceSnapshotSource();
+
+  @override
+  Future<AndroidDeviceSnapshot> read() async => const AndroidDeviceSnapshot(
+    id: '',
+    manufacturer: 'Apple',
+    model: 'iPhone',
+    board: 'iPhone',
+    systemVersion: 'iOS',
+  );
 }
 
 final class SharedPreferencesDeviceUuidStore implements DeviceUuidStore {
@@ -137,22 +177,49 @@ final class LoginDeviceInfoService implements LoginDeviceParametersProvider {
   static Future<LoginDeviceInfoService> createDefault() async {
     final preferences = await SharedPreferences.getInstance();
     return LoginDeviceInfoService(
-      source: DeviceInfoPlusAndroidSource(),
+      source: _defaultSource(),
       store: SharedPreferencesDeviceUuidStore(preferences),
       generator: const PackageDeviceUuidGenerator(),
     );
   }
 
+  static AndroidDeviceSnapshotSource _defaultSource() {
+    try {
+      if (Platform.isIOS) return DeviceInfoPlusIosSource();
+      if (Platform.isAndroid) return DeviceInfoPlusAndroidSource();
+    } catch (_) {
+      // 平台判断失败时走兜底快照。
+    }
+    return const FallbackDeviceSnapshotSource();
+  }
+
   @override
   Future<LoginDeviceParameters> load() async {
-    final device = await _source.read();
-    var deviceUuid = _store.read();
+    var device = const AndroidDeviceSnapshot(
+      id: '',
+      manufacturer: 'Apple',
+      model: 'iPhone',
+      board: 'iPhone',
+      systemVersion: 'iOS',
+    );
+    try {
+      device = await _source.read();
+    } catch (_) {
+      // 取不到设备信息也要继续登录：退回兜底快照。
+    }
 
+    var deviceUuid = _store.read();
     if (deviceUuid == null || deviceUuid.isEmpty) {
-      deviceUuid = device.id == _invalidAndroidId
-          ? _generator.v4()
-          : _generator.v5(_deviceUuidNamespace, device.id);
-      await _store.write(deviceUuid);
+      try {
+        deviceUuid = device.id.isEmpty || device.id == _invalidAndroidId
+            ? _generator.v4()
+            : _generator.v5(_deviceUuidNamespace, device.id);
+        await _store.write(deviceUuid);
+      } catch (_) {
+        deviceUuid = deviceUuid == null || deviceUuid.isEmpty
+            ? _generator.v4()
+            : deviceUuid;
+      }
     }
 
     return LoginDeviceParameters(
