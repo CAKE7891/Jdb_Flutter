@@ -19,6 +19,7 @@ import 'package:jade/core/providers/startup_provider.dart';
 import 'package:jade/core/providers/theme_provider.dart';
 import 'package:jade/router/app_router.dart';
 import 'package:jade/core/storage/login_credential_store.dart';
+import 'package:jade/core/storage/mirror_secure_store.dart';
 import 'package:jade/core/storage/testing/in_memory_secure_store.dart';
 import 'package:jade/core/providers/following_tags_provider.dart';
 import 'package:jade/core/services/following_tags_service.dart';
@@ -90,17 +91,18 @@ Future<Widget> _buildEntry({
 }) async {
   final prefs = await SharedPreferences.getInstance();
   final themeProvider = await ThemeProvider.create();
-  final authProvider = await AuthProvider.create(
-    prefs,
-    secure:
-        authSecureStore ??
+  // 越狱/自签环境下 Keychain 可能写入不落地，这里用 prefs 镜像兜底，
+  // 保证登录态与设备凭据能跨启动保留。
+  final secureStore =
+      authSecureStore ??
+      MirrorSecureStore(
         FlutterSecureValueStore(const FlutterSecureStorage()),
-  );
+        prefs,
+      );
+  final authProvider = await AuthProvider.create(prefs, secure: secureStore);
   final settingsProvider = await SettingsProvider.create(prefs);
   final followingStore = PrefsFollowingTagsStore(prefs);
   late final FollowingTagsProvider followingProvider;
-  final secureStore =
-      authSecureStore ?? FlutterSecureValueStore(const FlutterSecureStorage());
   final deviceCredentials = SecureDeviceCredentialRepository(secureStore);
   final apiV2Clock = ApiV2Clock();
   final apiClient = await ApiClient.create(
