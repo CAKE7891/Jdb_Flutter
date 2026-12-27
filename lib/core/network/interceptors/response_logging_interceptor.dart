@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -9,7 +10,7 @@ class ResponseLoggingInterceptor extends Interceptor {
   ResponseLoggingInterceptor({
     bool? enabled,
     void Function(String message)? output,
-  }) : _enabled = enabled ?? kDebugMode,
+  }) : _enabled = enabled ?? true,
        _logger = Logger(
          filter: DevelopmentFilter(),
          printer: PrettyPrinter(
@@ -84,18 +85,34 @@ class ResponseLoggingInterceptor extends Interceptor {
   }) {
     if (!_enabled) return;
     try {
-      _logger.d(
-        'HTTP RESPONSE\n'
-        'Method: ${options.method}\n'
-        'URI: ${options.uri}\n'
-        'Query: ${_compactJson(options.queryParameters, empty: '{}')}\n'
-        'Request Body: ${_hasSensitiveRequestBody(options) ? _redactedRequestBody : _compactJson(options.data, empty: '无请求内容')}\n'
-        'Status: $status\n'
-        'Result: $result\n'
-        'Body: ${AuthRequestContext.hasSensitiveResponseBody(options) ? _redactedResponseBody : _compactJson(responseBody, empty: '无响应内容')}',
-      );
+      final message =
+          'HTTP RESPONSE\n'
+          'Method: ${options.method}\n'
+          'URI: ${options.uri}\n'
+          'Query: ${_compactJson(options.queryParameters, empty: '{}')}\n'
+          'Request Body: ${_hasSensitiveRequestBody(options) ? _redactedRequestBody : _compactJson(options.data, empty: '无请求内容')}\n'
+          'Status: $status\n'
+          'Result: $result\n'
+          'Body: ${AuthRequestContext.hasSensitiveResponseBody(options) ? _redactedResponseBody : _compactJson(responseBody, empty: '无响应内容')}';
+      _logger.d(message);
+      _writeToFile(message);
     } catch (_) {
       // 调试日志不得改变请求结果。
+    }
+  }
+
+  /// 诊断用：把响应落盘到容器临时目录，便于 release 包在设备上取证。
+  void _writeToFile(String message) {
+    try {
+      final file = File('${Directory.systemTemp.path}/jade_http.log');
+      final stamp = DateTime.now().toIso8601String();
+      file.writeAsStringSync(
+        '\n===== $stamp =====\n$message\n',
+        mode: FileMode.append,
+        flush: true,
+      );
+    } catch (_) {
+      // 落盘失败不影响请求。
     }
   }
 
