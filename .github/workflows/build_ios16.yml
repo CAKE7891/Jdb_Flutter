@@ -1,0 +1,30 @@
+name: Build iOS16 IPA
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.0
+      - run: flutter create --platforms=ios --org com.jade --project-name jade .
+      - run: |
+          sed -i '' "s/# platform :ios, '12.0'/platform :ios, '16.0'/" ios/Podfile || true
+          grep -q "platform :ios" ios/Podfile || sed -i '' "1i\\
+          platform :ios, '16.0'" ios/Podfile
+          sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*/IPHONEOS_DEPLOYMENT_TARGET = 16.0/g' ios/Runner.xcodeproj/project.pbxproj
+      - run: flutter pub get --enforce-lockfile
+        env:
+          PUB_HOSTED_URL: https://pub.flutter-io.cn
+      - run: flutter build ios --release --no-codesign
+        env:
+          PUB_HOSTED_URL: https://pub.flutter-io.cn
+      - run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -r jade-ios16.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jade-ios16-ipa
+          path: jade-ios16.ipa
