@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -175,7 +177,22 @@ class _LoginScreenState extends State<LoginScreen> {
       context.go(from.isNotEmpty ? Uri.decodeComponent(from) : '/home');
     } catch (error, stackTrace) {
       debugPrint('Login failed: $error\n$stackTrace');
+      _dumpLoginFailure(error, stackTrace);
       _handleLoginFailure(error);
+    }
+  }
+
+  /// 诊断：把登录失败原因落盘到容器 tmp，便于设备侧取证。
+  void _dumpLoginFailure(Object error, StackTrace stackTrace) {
+    try {
+      final file = File('${Directory.systemTemp.path}/jade_login_error.txt');
+      file.writeAsStringSync(
+        '\n===== ${DateTime.now().toIso8601String()} =====\n$error\n$stackTrace\n',
+        mode: FileMode.append,
+        flush: true,
+      );
+    } catch (_) {
+      // 落盘失败不影响登录流程。
     }
   }
 
