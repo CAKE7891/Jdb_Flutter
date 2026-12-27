@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:jade/core/storage/storage_keys.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -73,7 +74,11 @@ final class DeviceInfoPlusAndroidSource implements AndroidDeviceSnapshotSource {
 
   @override
   Future<AndroidDeviceSnapshot> read() async {
-    final info = await _plugin.androidInfo;
+    if (Platform.isIOS) { 
+      final info = await _plugin.iosInfo; 
+      return AndroidDeviceSnapshot(id: info.identifierForVendor ?? 'ios-unknown', manufacturer: 'Apple', model: info.utsname.machine, board: 'iOS', systemVersion: info.systemVersion); 
+    }
+        final info = await _plugin.androidInfo;
     return AndroidDeviceSnapshot(
       id: info.id,
       manufacturer: info.manufacturer,
