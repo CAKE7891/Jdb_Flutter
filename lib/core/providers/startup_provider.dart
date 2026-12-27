@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:jade/core/models/startup.dart';
@@ -100,6 +102,7 @@ class StartupProvider extends ChangeNotifier {
         notifyListeners();
         return true;
       } catch (error, stackTrace) {
+        _logStartupError(error, stackTrace, rotator?.currentBaseUrl);
         final retryable = _isRetryableFailure(error);
         if (retryable && rotator != null && rotator.useNextDomain()) {
           debugPrint('启动请求失败，改用候选线路 ${rotator.currentBaseUrl}: $error');
@@ -116,6 +119,20 @@ class StartupProvider extends ChangeNotifier {
   }
 
   Future<bool> retry() => load();
+
+  /// 把启动异常落盘到应用临时目录，便于在没有控制台的设备上定位问题。
+  static void _logStartupError(Object error, StackTrace stackTrace, String? url) {
+    try {
+      final file = File('${Directory.systemTemp.path}/jade_startup_error.txt');
+      file.writeAsStringSync(
+        '[${DateTime.now().toIso8601String()}] url=$url\n$error\n$stackTrace\n\n',
+        mode: FileMode.append,
+        flush: true,
+      );
+    } catch (_) {
+      // 诊断写入失败不影响主流程。
+    }
+  }
 
   /// 轮换候选域名只对「换一条线路可能成功」的错误有意义：连接级错误、
   /// 超时与 608（线路被封）。
